@@ -5,6 +5,7 @@ import re
 import threading
 import time
 
+from .entities import parse_entities
 from .errors import TelegramError, bad_request
 from .models import FakeChat, FakeUser
 
@@ -56,6 +57,9 @@ class FakeTelegram:
                 "date": int(time.time()),
                 "text": text,
             }
+            entities = parse_entities(text)
+            if entities:
+                msg["entities"] = entities
             chat.messages.append(msg)
             return self.push_update({"message": msg})
 
