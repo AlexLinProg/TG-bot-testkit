@@ -76,6 +76,12 @@ class FakeTelegram:
             raise KeyError(f"нет чата {chat_id}")
         return chat
 
+    def transport(self):
+        """httpx-транспорт: httpx.Client(transport=tg.transport())."""
+        from .transport import FakeTransport
+
+        return FakeTransport(self)
+
     # --- вызов методов ---
 
     def call(self, method, params=None):
