@@ -1,4 +1,6 @@
+import copy
 import itertools
+import json
 import re
 import threading
 import time
@@ -32,6 +34,7 @@ class FakeTelegram:
         self._update_ids = itertools.count(1)
         self._user_ids = itertools.count(1001)
         self._message_ids = {}
+        self.sent = []  # всё, что отправил бот, по порядку
 
     # --- то, чем пользуется тест ---
 
@@ -63,6 +66,12 @@ class FakeTelegram:
             self.updates.append(update)
             return update
 
+    def chat(self, chat_id):
+        chat = self.chats.get(_int(chat_id))
+        if chat is None:
+            raise KeyError(f"нет чата {chat_id}")
+        return chat
+
     # --- вызов методов ---
 
     def call(self, method, params=None):
@@ -79,7 +88,8 @@ class FakeTelegram:
                 result = handler(params)
         except TelegramError as e:
             return e.to_response()
-        return {"ok": True, "result": result}
+        # копия, чтобы бот не мог случайно поменять наше состояние
+        return {"ok": True, "result": copy.deepcopy(result)}
 
     def _methods(self):
         return {
@@ -93,6 +103,52 @@ class FakeTelegram:
         self._message_ids[chat.id] = n
         return n
 
+    def _get_chat(self, p):
+        if "chat_id" not in p:
+            raise bad_request("chat_id is empty")
+        chat_id = p["chat_id"]
+        if isinstance(chat_id, str) and chat_id.startswith("@"):
+            for chat in self.chats.values():
+                if chat.username and "@" + chat.username.lower() == chat_id.lower():
+                    return chat
+            raise bad_request("chat not found")
+        chat = self.chats.get(_int(chat_id))
+        if chat is None:
+            raise bad_request("chat not found")
+        return chat
+
+    def _bot_message(self, chat, p, **content):
+        msg = {
+            "message_id": self._next_message_id(chat),
+            "from": self._bot_user(),
+            "chat": chat.to_dict(),
+            "date": int(time.time()),
+            **content,
+        }
+        markup = _json(p.get("reply_markup"))
+        if markup:
+            msg["reply_markup"] = markup
+        reply_to = _int(p.get("reply_to_message_id"))
+        if reply_to is None:
+            reply_to = _int((_json(p.get("reply_parameters")) or {}).get("message_id"))
+        if reply_to is not None:
+            original = next((m for m in chat.messages if m["message_id"] == reply_to), None)
+            if original is not None:
+                msg["reply_to_message"] = original
+        chat.messages.append(msg)
+        self.sent.append(msg)
+        return msg
+
+    def _m_send_message(self, p):
+        chat = self._get_chat(p)
+        text = p.get("text")
+        if text is None or str(text).strip() == "":
+            raise bad_request("message text is empty")
+        return self._bot_message(chat, p, text=str(text))
+
+    def _bot_user(self):
+        return {k: self.bot[k] for k in ("id", "is_bot", "first_name", "username")}
+
     def _m_get_me(self, p):
         return dict(self.bot)
 
@@ -103,6 +159,18 @@ class FakeTelegram:
             # как в телеге: всё, что меньше offset, считается прочитанным и удаляется
             self.updates = [u for u in self.updates if u["update_id"] >= offset]
         return self.updates[:limit]
+
+
+def _json(value):
+    # из form-data и query приходят строки, из json - уже объекты
+    if isinstance(value, (str, bytes)):
+        if not value:
+            return None
+        try:
+            return json.loads(value)
+        except ValueError:
+            raise bad_request("can't parse JSON")
+    return value
 
 
 def _int(value, default=None):
