@@ -36,6 +36,8 @@ class FakeTelegram:
         self._user_ids = itertools.count(1001)
         self._message_ids = {}
         self.sent = []  # всё, что отправил бот, по порядку
+        self.edits = []
+        self.deleted = []
 
     # --- то, чем пользуется тест ---
 
@@ -155,6 +157,66 @@ class FakeTelegram:
         if text is None or str(text).strip() == "":
             raise bad_request("message text is empty")
         return self._bot_message(chat, p, text=str(text))
+
+    def _find_message(self, chat, message_id):
+        for msg in chat.messages:
+            if msg["message_id"] == message_id:
+                return msg
+        return None
+
+    def _editable(self, p):
+        if p.get("inline_message_id"):
+            raise bad_request("inline messages are not supported yet")
+        chat = self._get_chat(p)
+        message_id = _int(p.get("message_id"))
+        if message_id is None:
+            raise bad_request("message identifier is not specified")
+        msg = self._find_message(chat, message_id)
+        if msg is None:
+            raise bad_request("message to edit not found")
+        if msg["from"]["id"] != self.bot["id"]:
+            raise bad_request("message can't be edited")
+        return msg
+
+    def _apply_edit(self, msg, **changes):
+        markup = changes.pop("reply_markup", None)
+        new = dict(msg, **changes)
+        if markup:
+            new["reply_markup"] = markup
+        else:
+            new.pop("reply_markup", None)
+        if new == msg:
+            raise bad_request(
+                "message is not modified: specified new message content and reply markup are exactly "
+                "the same as a current content and reply markup of the message"
+            )
+        msg.clear()
+        msg.update(new)
+        msg["edit_date"] = int(time.time())
+        self.edits.append(copy.deepcopy(msg))
+        return msg
+
+    def _m_edit_message_text(self, p):
+        msg = self._editable(p)
+        text = p.get("text")
+        if text is None or str(text).strip() == "":
+            raise bad_request("message text is empty")
+        if "text" not in msg:
+            raise bad_request("there is no text in the message to edit")
+        return self._apply_edit(msg, text=str(text), reply_markup=_json(p.get("reply_markup")))
+
+    def _m_edit_message_reply_markup(self, p):
+        msg = self._editable(p)
+        return self._apply_edit(msg, reply_markup=_json(p.get("reply_markup")))
+
+    def _m_delete_message(self, p):
+        chat = self._get_chat(p)
+        msg = self._find_message(chat, _int(p.get("message_id")))
+        if msg is None:
+            raise bad_request("message to delete not found")
+        chat.messages.remove(msg)
+        self.deleted.append(msg)
+        return True
 
     def _bot_user(self):
         return {k: self.bot[k] for k in ("id", "is_bot", "first_name", "username")}

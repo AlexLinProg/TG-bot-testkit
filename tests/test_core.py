@@ -123,3 +123,52 @@ def test_httpx_error_status(tg):
     client = httpx.Client(transport=tg.transport())
     resp = client.post(f"https://api.telegram.org/bot{tg.token}/sendMessage", json={"chat_id": 5, "text": "x"})
     assert resp.status_code == 400
+
+
+def _send(tg, chat_id, text="текст", **extra):
+    return tg.call("sendMessage", {"chat_id": chat_id, "text": text, **extra})["result"]
+
+
+def test_edit_message_text(tg):
+    user = tg.user()
+    msg = _send(tg, user.id, "было")
+    resp = tg.call("editMessageText", {"chat_id": user.id, "message_id": msg["message_id"], "text": "стало"})
+    assert resp["result"]["text"] == "стало"
+    assert "edit_date" in resp["result"]
+    assert user.chat.messages[-1]["text"] == "стало"
+    assert tg.edits[-1]["text"] == "стало"
+
+
+def test_edit_not_modified(tg):
+    user = tg.user()
+    msg = _send(tg, user.id, "одно и то же")
+    resp = tg.call("editMessageText", {"chat_id": user.id, "message_id": msg["message_id"], "text": "одно и то же"})
+    assert resp["description"].startswith("Bad Request: message is not modified")
+
+
+def test_edit_errors(tg):
+    user = tg.user()
+    user.send("моё")
+    assert tg.call("editMessageText", {"chat_id": user.id, "message_id": 1, "text": "x"})[
+        "description"
+    ] == "Bad Request: message can't be edited"
+    assert tg.call("editMessageText", {"chat_id": user.id, "message_id": 99, "text": "x"})[
+        "description"
+    ] == "Bad Request: message to edit not found"
+
+
+def test_edit_reply_markup(tg):
+    user = tg.user()
+    kb = {"inline_keyboard": [[{"text": "a", "callback_data": "a"}]]}
+    msg = _send(tg, user.id, reply_markup=kb)
+    resp = tg.call("editMessageReplyMarkup", {"chat_id": user.id, "message_id": msg["message_id"]})
+    assert "reply_markup" not in resp["result"]
+
+
+def test_delete_message(tg):
+    user = tg.user()
+    msg = _send(tg, user.id)
+    assert tg.call("deleteMessage", {"chat_id": user.id, "message_id": msg["message_id"]})["result"] is True
+    assert user.chat.messages == []
+    again = tg.call("deleteMessage", {"chat_id": user.id, "message_id": msg["message_id"]})
+    assert again["description"] == "Bad Request: message to delete not found"
