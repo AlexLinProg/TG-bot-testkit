@@ -37,6 +37,8 @@ class FakeTelegram:
         self._message_ids = {}
         self.sent = []  # всё, что отправил бот, по порядку
         self.edits = []
+        self.callback_queries = {}  # id -> ответ бота (None, пока не ответил)
+        self._query_ids = itertools.count(1)
         self.deleted = []
 
     # --- то, чем пользуется тест ---
@@ -64,6 +66,40 @@ class FakeTelegram:
                 msg["entities"] = entities
             chat.messages.append(msg)
             return self.push_update({"message": msg})
+
+    def user_press(self, user, message, button):
+        with self._lock:
+            chat = self.chats.get(message["chat"]["id"])
+            current = chat and self._find_message(chat, message["message_id"])
+            if current is None:
+                raise ValueError("сообщение уже удалено или не из этого чата")
+            rows = (current.get("reply_markup") or {}).get("inline_keyboard") or []
+            found = None
+            for row in rows:
+                for b in row:
+                    if button in (b.get("text"), b.get("callback_data")):
+                        found = b
+                        break
+                if found:
+                    break
+            if found is None:
+                labels = [b.get("text") for row in rows for b in row]
+                raise ValueError(f"нет кнопки {button!r}, есть: {labels}")
+            if "callback_data" not in found:
+                raise ValueError(f"кнопка {button!r} без callback_data, бот её нажатие не получит")
+            query_id = str(next(self._query_ids))
+            self.callback_queries[query_id] = None
+            return self.push_update(
+                {
+                    "callback_query": {
+                        "id": query_id,
+                        "from": user.to_dict(),
+                        "message": copy.deepcopy(current),
+                        "chat_instance": str(chat.id),
+                        "data": found["callback_data"],
+                    }
+                }
+            )
 
     def push_update(self, payload):
         """Положить сырое обновление в очередь getUpdates."""
@@ -216,6 +252,17 @@ class FakeTelegram:
             raise bad_request("message to delete not found")
         chat.messages.remove(msg)
         self.deleted.append(msg)
+        return True
+
+    def _m_answer_callback_query(self, p):
+        query_id = str(p.get("callback_query_id", ""))
+        if query_id not in self.callback_queries or self.callback_queries[query_id] is not None:
+            raise bad_request("query is too old and response timeout expired or query ID is invalid")
+        self.callback_queries[query_id] = {
+            "text": p.get("text"),
+            "show_alert": str(p.get("show_alert", "")).lower() in ("1", "true"),
+            "url": p.get("url"),
+        }
         return True
 
     def _bot_user(self):

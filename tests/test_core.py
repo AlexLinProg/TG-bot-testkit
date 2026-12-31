@@ -172,3 +172,41 @@ def test_delete_message(tg):
     assert user.chat.messages == []
     again = tg.call("deleteMessage", {"chat_id": user.id, "message_id": msg["message_id"]})
     assert again["description"] == "Bad Request: message to delete not found"
+
+
+def test_press_button(tg):
+    user = tg.user()
+    kb = {"inline_keyboard": [[{"text": "Да", "callback_data": "yes"}, {"text": "Нет", "callback_data": "no"}]]}
+    msg = _send(tg, user.id, "уверен?", reply_markup=kb)
+    upd = user.press(msg, "Нет")
+    q = upd["callback_query"]
+    assert q["data"] == "no"
+    assert q["message"]["message_id"] == msg["message_id"]
+    assert tg.updates[-1] == upd
+
+    assert tg.call("answerCallbackQuery", {"callback_query_id": q["id"], "text": "ок"})["result"] is True
+    assert tg.callback_queries[q["id"]]["text"] == "ок"
+    # второй раз ответить нельзя
+    assert not tg.call("answerCallbackQuery", {"callback_query_id": q["id"]})["ok"]
+
+
+def test_press_by_callback_data(tg):
+    user = tg.user()
+    kb = {"inline_keyboard": [[{"text": "Да", "callback_data": "yes"}]]}
+    msg = _send(tg, user.id, reply_markup=kb)
+    assert user.press(msg, "yes")["callback_query"]["data"] == "yes"
+
+
+def test_press_missing_button(tg):
+    user = tg.user()
+    msg = _send(tg, user.id, reply_markup={"inline_keyboard": [[{"text": "Да", "callback_data": "yes"}]]})
+    with pytest.raises(ValueError, match="Да"):
+        user.press(msg, "Может быть")
+
+
+def test_press_after_keyboard_removed(tg):
+    user = tg.user()
+    msg = _send(tg, user.id, reply_markup={"inline_keyboard": [[{"text": "Да", "callback_data": "yes"}]]})
+    tg.call("editMessageReplyMarkup", {"chat_id": user.id, "message_id": msg["message_id"]})
+    with pytest.raises(ValueError):
+        user.press(msg, "Да")

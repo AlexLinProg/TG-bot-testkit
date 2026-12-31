@@ -43,5 +43,9 @@ class FakeUser:
         """Пользователь пишет боту. Возвращает созданный update."""
         return self.tg.user_message(self, text, chat=chat)
 
+    def press(self, message, button):
+        """Нажать inline-кнопку под сообщением бота. button - текст кнопки или её callback_data."""
+        return self.tg.user_press(self, message, button)
+
     def __repr__(self):
         return f"<FakeUser {self.id} {self.first_name}>"
