@@ -33,6 +33,7 @@ class FakeTelegram:
         self.users = {}
         self.updates = []
         self._lock = threading.RLock()
+        self._cond = threading.Condition(self._lock)
         self._update_ids = itertools.count(1)
         self._user_ids = itertools.count(1001)
         self._message_ids = {}
@@ -127,6 +128,7 @@ class FakeTelegram:
         with self._lock:
             update = {"update_id": next(self._update_ids), **payload}
             self.updates.append(update)
+            self._cond.notify_all()
             return update
 
     def fail_next(self, method, code=500, description="Internal Server Error", times=1, parameters=None):
@@ -233,7 +235,9 @@ class FakeTelegram:
             if original is not None:
                 msg["reply_to_message"] = original
         chat.messages.append(msg)
+        chat.replies.append(msg)
         self.sent.append(msg)
+        self._cond.notify_all()
         return msg
 
     def _m_send_message(self, p):
