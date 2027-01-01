@@ -210,3 +210,31 @@ def test_press_after_keyboard_removed(tg):
     tg.call("editMessageReplyMarkup", {"chat_id": user.id, "message_id": msg["message_id"]})
     with pytest.raises(ValueError):
         user.press(msg, "Да")
+
+
+def test_too_long(tg):
+    user = tg.user()
+    resp = tg.call("sendMessage", {"chat_id": user.id, "text": "а" * 4097})
+    assert resp["description"] == "Bad Request: message is too long"
+    assert tg.call("sendMessage", {"chat_id": user.id, "text": "а" * 4096})["ok"]
+
+
+def test_bad_html(tg):
+    user = tg.user()
+    ok = tg.call("sendMessage", {"chat_id": user.id, "text": "<b>жирный</b> <a href='x'>ссылка</a>", "parse_mode": "HTML"})
+    assert ok["ok"]
+    resp = tg.call("sendMessage", {"chat_id": user.id, "text": "<div>нет</div>", "parse_mode": "HTML"})
+    assert "Unsupported start tag" in resp["description"]
+    resp = tg.call("sendMessage", {"chat_id": user.id, "text": "<b>не закрыл", "parse_mode": "HTML"})
+    assert "end tag" in resp["description"]
+    # без parse_mode теги просто текст
+    assert tg.call("sendMessage", {"chat_id": user.id, "text": "<div>"})["ok"]
+
+
+def test_callback_data_too_long(tg):
+    user = tg.user()
+    kb = {"inline_keyboard": [[{"text": "x", "callback_data": "я" * 33}]]}
+    resp = tg.call("sendMessage", {"chat_id": user.id, "text": "x", "reply_markup": kb})
+    assert resp["description"] == "Bad Request: BUTTON_DATA_INVALID"
+    # неудачная отправка не съедает message_id
+    assert _send(tg, user.id)["message_id"] == 1

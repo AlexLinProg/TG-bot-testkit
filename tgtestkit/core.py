@@ -5,6 +5,7 @@ import re
 import threading
 import time
 
+from .checks import check_markup, check_text
 from .entities import parse_entities
 from .errors import TelegramError, bad_request
 from .models import FakeChat, FakeUser
@@ -166,6 +167,8 @@ class FakeTelegram:
         return chat
 
     def _bot_message(self, chat, p, **content):
+        markup = _json(p.get("reply_markup"))
+        check_markup(markup)
         msg = {
             "message_id": self._next_message_id(chat),
             "from": self._bot_user(),
@@ -173,7 +176,6 @@ class FakeTelegram:
             "date": int(time.time()),
             **content,
         }
-        markup = _json(p.get("reply_markup"))
         if markup:
             msg["reply_markup"] = markup
         reply_to = _int(p.get("reply_to_message_id"))
@@ -192,6 +194,7 @@ class FakeTelegram:
         text = p.get("text")
         if text is None or str(text).strip() == "":
             raise bad_request("message text is empty")
+        check_text(str(text), p.get("parse_mode"))
         return self._bot_message(chat, p, text=str(text))
 
     def _find_message(self, chat, message_id):
@@ -216,6 +219,7 @@ class FakeTelegram:
 
     def _apply_edit(self, msg, **changes):
         markup = changes.pop("reply_markup", None)
+        check_markup(markup)
         new = dict(msg, **changes)
         if markup:
             new["reply_markup"] = markup
@@ -239,6 +243,7 @@ class FakeTelegram:
             raise bad_request("message text is empty")
         if "text" not in msg:
             raise bad_request("there is no text in the message to edit")
+        check_text(str(text), p.get("parse_mode"))
         return self._apply_edit(msg, text=str(text), reply_markup=_json(p.get("reply_markup")))
 
     def _m_edit_message_reply_markup(self, p):
