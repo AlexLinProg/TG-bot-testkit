@@ -250,3 +250,21 @@ def test_blocked_user(tg):
 
     user.unblock()
     assert tg.call("sendMessage", {"chat_id": user.id, "text": "ты тут?"})["ok"]
+
+
+def test_fail_next(tg):
+    user = tg.user()
+    tg.fail_next("sendMessage", 502, "Bad Gateway", times=2)
+    assert tg.call("sendMessage", {"chat_id": user.id, "text": "1"})["error_code"] == 502
+    assert tg.call("getMe")["ok"]  # другие методы не трогает
+    assert tg.call("sendMessage", {"chat_id": user.id, "text": "2"})["error_code"] == 502
+    assert tg.call("sendMessage", {"chat_id": user.id, "text": "3"})["ok"]
+
+
+def test_flood(tg):
+    user = tg.user()
+    tg.flood(retry_after=3)
+    resp = tg.call("sendMessage", {"chat_id": user.id, "text": "1"})
+    assert resp["error_code"] == 429
+    assert resp["parameters"] == {"retry_after": 3}
+    assert tg.sent == []

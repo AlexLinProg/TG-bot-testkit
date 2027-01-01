@@ -36,6 +36,7 @@ class FakeTelegram:
         self._update_ids = itertools.count(1)
         self._user_ids = itertools.count(1001)
         self._message_ids = {}
+        self._failures = []
         self.sent = []  # всё, что отправил бот, по порядку
         self.edits = []
         self.callback_queries = {}  # id -> ответ бота (None, пока не ответил)
@@ -128,6 +129,21 @@ class FakeTelegram:
             self.updates.append(update)
             return update
 
+    def fail_next(self, method, code=500, description="Internal Server Error", times=1, parameters=None):
+        """Следующие times вызовов method вернут ошибку. Удобно проверять, как бот переживает сбои."""
+        with self._lock:
+            self._failures.append([method.lower(), TelegramError(code, description, parameters), times])
+
+    def flood(self, method="sendMessage", retry_after=5, times=1):
+        """Флуд-контроль: 429 с retry_after, как при слишком частой отправке."""
+        self.fail_next(
+            method,
+            429,
+            f"Too Many Requests: retry after {retry_after}",
+            times=times,
+            parameters={"retry_after": retry_after},
+        )
+
     def chat(self, chat_id):
         chat = self.chats.get(_int(chat_id))
         if chat is None:
@@ -153,11 +169,20 @@ class FakeTelegram:
             return TelegramError(404, "Not Found").to_response()
         try:
             with self._lock:
+                self._maybe_fail(method.lower())
                 result = handler(params)
         except TelegramError as e:
             return e.to_response()
         # копия, чтобы бот не мог случайно поменять наше состояние
         return {"ok": True, "result": copy.deepcopy(result)}
+
+    def _maybe_fail(self, method):
+        for item in self._failures:
+            if item[0] == method:
+                item[2] -= 1
+                if item[2] <= 0:
+                    self._failures.remove(item)
+                raise item[1]
 
     def _methods(self):
         return {
