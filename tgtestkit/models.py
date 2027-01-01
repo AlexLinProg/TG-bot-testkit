@@ -30,6 +30,7 @@ class FakeUser:
         self.username = username
         self.language_code = language_code
         self.chat = FakeChat(tg, user_id, "private", username=username, first_name=first_name)
+        self.blocked = False
 
     def to_dict(self):
         d = {"id": self.id, "is_bot": False, "first_name": self.first_name}
@@ -46,6 +47,13 @@ class FakeUser:
     def press(self, message, button):
         """Нажать inline-кнопку под сообщением бота. button - текст кнопки или её callback_data."""
         return self.tg.user_press(self, message, button)
+
+    def block(self):
+        """Пользователь заблокировал бота: дальше отправка ему падает с 403."""
+        return self.tg.set_blocked(self, True)
+
+    def unblock(self):
+        return self.tg.set_blocked(self, False)
 
     def __repr__(self):
         return f"<FakeUser {self.id} {self.first_name}>"

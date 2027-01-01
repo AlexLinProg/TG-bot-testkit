@@ -102,6 +102,25 @@ class FakeTelegram:
                 }
             )
 
+    def set_blocked(self, user, blocked):
+        with self._lock:
+            if user.blocked == blocked:
+                return None
+            user.blocked = blocked
+            old, new = ("member", "kicked") if blocked else ("kicked", "member")
+            # телега в этот момент присылает боту my_chat_member, многие боты по нему чистят базу
+            return self.push_update(
+                {
+                    "my_chat_member": {
+                        "chat": user.chat.to_dict(),
+                        "from": user.to_dict(),
+                        "date": int(time.time()),
+                        "old_chat_member": {"user": self._bot_user(), "status": old},
+                        "new_chat_member": {"user": self._bot_user(), "status": new, **({"until_date": 0} if blocked else {})},
+                    }
+                }
+            )
+
     def push_update(self, payload):
         """Положить сырое обновление в очередь getUpdates."""
         with self._lock:
@@ -164,6 +183,9 @@ class FakeTelegram:
         chat = self.chats.get(_int(chat_id))
         if chat is None:
             raise bad_request("chat not found")
+        user = self.users.get(chat.id)
+        if chat.type == "private" and user is not None and user.blocked:
+            raise TelegramError(403, "Forbidden: bot was blocked by the user")
         return chat
 
     def _bot_message(self, chat, p, **content):

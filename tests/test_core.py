@@ -238,3 +238,15 @@ def test_callback_data_too_long(tg):
     assert resp["description"] == "Bad Request: BUTTON_DATA_INVALID"
     # неудачная отправка не съедает message_id
     assert _send(tg, user.id)["message_id"] == 1
+
+
+def test_blocked_user(tg):
+    user = tg.user()
+    upd = user.block()
+    assert upd["my_chat_member"]["new_chat_member"]["status"] == "kicked"
+    resp = tg.call("sendMessage", {"chat_id": user.id, "text": "ты тут?"})
+    assert resp == {"ok": False, "error_code": 403, "description": "Forbidden: bot was blocked by the user"}
+    assert user.block() is None  # второй раз ничего не происходит
+
+    user.unblock()
+    assert tg.call("sendMessage", {"chat_id": user.id, "text": "ты тут?"})["ok"]
